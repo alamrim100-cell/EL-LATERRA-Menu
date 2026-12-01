@@ -1842,9 +1842,7 @@ function switchTab(tab){
   if(tab==='invoices') renderInvoices(filterData(allInvoices,invFilter,'inv'));
   if(tab==='expenses'){
     // تعيين تاريخ اليوم تلقائياً في خانة الإضافة
-    const todayStr = new Date().toISOString().slice(0,10);
-    const dateEl = document.getElementById('newExpDate');
-    if(dateEl && !dateEl.value) dateEl.value = todayStr;
+    // التاريخ يختاره المدير بنفسه
     renderExpenses(filterData(allExpenses,expFilter,'exp'));
   }
   if(tab==='fixed'){
@@ -3199,8 +3197,30 @@ function applyOverview(){
   const sales=inv.reduce((s,i)=>s+(+i.total||0),0);
   const expenses=exp.reduce((s,e)=>s+(+e.amount||0),0);
 
-  // المصاريف الثابتة — كل الأشهر المضافة
-  const fixedTotal = allFixed.reduce((s,f)=>s+(+f.amount||0),0);
+  // المصاريف الثابتة — مرتبطة بنفس فترة الفلتر الحالي
+  const now = new Date();
+  let fixedFiltered = allFixed;
+  if(currentFilter==='today' || currentFilter==='week'){
+    // اليوم أو الأسبوع → شهر وسنة اليوم
+    fixedFiltered = allFixed.filter(f=>+f.month===now.getMonth()+1 && +f.year===now.getFullYear());
+  } else if(currentFilter==='month'){
+    fixedFiltered = allFixed.filter(f=>+f.month===now.getMonth()+1 && +f.year===now.getFullYear());
+  } else if(currentFilter==='custom'){
+    const v = document.getElementById('dateFilter')?.value;
+    if(v){ const d=new Date(v+'T00:00:00'); fixedFiltered=allFixed.filter(f=>+f.month===d.getMonth()+1&&+f.year===d.getFullYear()); }
+  } else if(currentFilter==='range'){
+    const from=document.getElementById('dateFrom')?.value;
+    const to=document.getElementById('dateTo')?.value;
+    if(from&&to){
+      const fd=new Date(from+'T00:00:00'), td=new Date(to+'T23:59:59');
+      fixedFiltered=allFixed.filter(f=>{
+        const fm=new Date(f.year, f.month-1, 1);
+        return fm>=new Date(fd.getFullYear(),fd.getMonth(),1) && fm<=new Date(td.getFullYear(),td.getMonth(),1);
+      });
+    }
+  }
+  // 'year' أو 'all' → كل المصاريف الثابتة
+  const fixedTotal = fixedFiltered.reduce((s,f)=>s+(+f.amount||0),0);
 
   const net=sales-expenses-fixedTotal;
 
