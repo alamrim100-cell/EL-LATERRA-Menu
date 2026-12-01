@@ -675,7 +675,28 @@
 
 <!-- ===== EXPENSES ===== -->
 <div class="panel" id="panel-expenses">
-  <div class="filters" style="margin-top:1rem;">
+
+  <!-- نموذج إضافة مصروف جديد -->
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:1rem 1.1rem;margin-top:1rem;margin-bottom:1rem;">
+    <div style="font-weight:900;color:var(--gold);font-size:0.92rem;margin-bottom:0.75rem;">➕ إضافة مصروف جديد <span style="font-family:'Cormorant Garamond',serif;font-style:italic;font-weight:400;font-size:0.78rem;color:var(--dim);">· Add Expense</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin-bottom:0.5rem;">
+      <div>
+        <div style="font-size:0.75rem;color:var(--dim);margin-bottom:0.25rem;">اسم المصروف · Name</div>
+        <input type="text" id="newExpName" class="fx-input" placeholder="مثال: قهوة، مياه، غاز...">
+      </div>
+      <div>
+        <div style="font-size:0.75rem;color:var(--dim);margin-bottom:0.25rem;">المبلغ · Amount (ر.ع)</div>
+        <input type="number" id="newExpAmount" class="fx-input" placeholder="0.000" step="0.001" min="0">
+      </div>
+    </div>
+    <div style="margin-bottom:0.65rem;">
+      <div style="font-size:0.75rem;color:var(--dim);margin-bottom:0.25rem;">التاريخ · Date</div>
+      <input type="date" id="newExpDate" class="fx-input">
+    </div>
+    <button class="fx-submit" onclick="addDailyExpense()">✅ إضافة · Add</button>
+  </div>
+
+  <div class="filters">
     <button class="filter-btn active" onclick="setExpFilter('today')">اليوم</button>
     <button class="filter-btn" onclick="setExpFilter('week')">الأسبوع</button>
     <button class="filter-btn" onclick="setExpFilter('month')">الشهر</button>
@@ -1819,7 +1840,13 @@ function switchTab(tab){
   if(tab==='analytics') renderAnalytics();
   if(tab==='charts') renderCharts();
   if(tab==='invoices') renderInvoices(filterData(allInvoices,invFilter,'inv'));
-  if(tab==='expenses') renderExpenses(filterData(allExpenses,expFilter,'exp'));
+  if(tab==='expenses'){
+    // تعيين تاريخ اليوم تلقائياً في خانة الإضافة
+    const todayStr = new Date().toISOString().slice(0,10);
+    const dateEl = document.getElementById('newExpDate');
+    if(dateEl && !dateEl.value) dateEl.value = todayStr;
+    renderExpenses(filterData(allExpenses,expFilter,'exp'));
+  }
   if(tab==='fixed'){
     const now = new Date();
     document.getElementById('fxMonth').value = now.getMonth()+1;
@@ -3172,10 +3199,8 @@ function applyOverview(){
   const sales=inv.reduce((s,i)=>s+(+i.total||0),0);
   const expenses=exp.reduce((s,e)=>s+(+e.amount||0),0);
 
-  // المصاريف الثابتة للشهر الحالي فقط
-  const now = new Date();
-  const fixedThisMonth = allFixed.filter(f=>+f.month===now.getMonth()+1 && +f.year===now.getFullYear());
-  const fixedTotal = fixedThisMonth.reduce((s,f)=>s+(+f.amount||0),0);
+  // المصاريف الثابتة — كل الأشهر المضافة
+  const fixedTotal = allFixed.reduce((s,f)=>s+(+f.amount||0),0);
 
   const net=sales-expenses-fixedTotal;
 
@@ -3495,6 +3520,48 @@ function renderExpenses(expenses){
 }
 
 /* ===== FIXED COSTS ===== */
+async function addDailyExpense(){
+  const name   = document.getElementById('newExpName').value.trim();
+  const amount = +document.getElementById('newExpAmount').value;
+  const date   = document.getElementById('newExpDate').value;
+
+  if(!name){
+    document.getElementById('newExpName').style.borderColor='#e53935';
+    setTimeout(()=>document.getElementById('newExpName').style.borderColor='',2000);
+    return;
+  }
+  if(!amount||amount<=0){
+    document.getElementById('newExpAmount').style.borderColor='#e53935';
+    setTimeout(()=>document.getElementById('newExpAmount').style.borderColor='',2000);
+    return;
+  }
+
+  try{
+    const body = {name, amount};
+    if(date) body.expense_date = date;
+    const r = await fetch(`${SUPA}/rest/v1/expenses`,{
+      method:'POST',
+      headers:{'apikey':KEY,'Authorization':`Bearer ${KEY}`,'Content-Type':'application/json','Prefer':'return=minimal'},
+      body: JSON.stringify(body)
+    });
+    if(r.ok||r.status===201){
+      document.getElementById('newExpName').value='';
+      document.getElementById('newExpAmount').value='';
+      toast('✅ تم الحفظ · Saved');
+      // تحديث البيانات
+      const r2 = await fetch(`${SUPA}/rest/v1/expenses?select=*&order=created_at.desc&limit=1000`,{
+        headers:{'apikey':KEY,'Authorization':`Bearer ${KEY}`}
+      });
+      const d = await r2.json();
+      if(Array.isArray(d)) allExpenses = d;
+      renderExpenses(filterData(allExpenses, expFilter, 'exp'));
+      applyOverview();
+    } else {
+      toast('❌ خطأ في الحفظ · Save Error');
+    }
+  }catch(e){ console.error(e); toast('❌ خطأ · Error'); }
+}
+
 async function addFixedCost(){
   const name = document.getElementById('fxName').value.trim();
   const amount = +document.getElementById('fxAmount').value;
