@@ -885,7 +885,7 @@
           <label>السعر بالريال العُماني · Price (OMR)</label>
           <input type="number" id="miCustomModalPrice" min="0" step="0.001" placeholder="0.000">
           <div class="mi-custom-modal-btns">
-            <button class="mi-custom-confirm" onclick="miConfirmCustom()">✅ إضافة للفاتورة</button>
+            <button class="mi-custom-confirm" onclick="miConfirmCustom()">✅ إضافة للسلة · Add to cart</button>
             <button class="mi-custom-cancel" onclick="miCloseCustomModal()">✖ إلغاء</button>
           </div>
         </div>
@@ -1839,7 +1839,7 @@ function switchTab(tab){
   document.getElementById(`panel-${tab}`).classList.add('active');
   if(tab==='analytics') renderAnalytics();
   if(tab==='charts') renderCharts();
-  if(tab==='invoices') renderInvoices(filterData(allInvoices,invFilter,'inv'));
+  if(tab==='invoices') renderInvoices(getInvFiltered());
   if(tab==='expenses'){
     // تعيين تاريخ اليوم تلقائياً في خانة الإضافة
     // التاريخ يختاره المدير بنفسه
@@ -2663,6 +2663,15 @@ function miCloseCustomModal(){
   miCustomPendingItem = null;
 }
 
+// بعد إضافة منتج للسلة: تذكير بأن الفاتورة لا تُسجَّل إلا بزر «حفظ الفاتورة»
+function miAfterAdd(name){
+  toast(`🛒 أُضيف للسلة: ${name} — اضغط «💾 حفظ الفاتورة» لتسجيل الفاتورة`);
+  if(window.innerWidth<=650){
+    const el=document.getElementById('miCartItems');
+    if(el&&el.scrollIntoView) setTimeout(()=>el.scrollIntoView({behavior:'smooth',block:'center'}),150);
+  }
+}
+
 function miConfirmCustom(){
   const name  = document.getElementById('miCustomModalName').value.trim();
   const price = parseFloat(document.getElementById('miCustomModalPrice').value);
@@ -2672,7 +2681,7 @@ function miConfirmCustom(){
   miCart[key] = { nameEn: name, nameAr: name, price: price, qty: 1 };
   miUpdateCart();
   miCloseCustomModal();
-  toast(`✅ تمت الإضافة: ${name}`);
+  miAfterAdd(name);
 }
 
 // إضافة منتج حر من الحقول المفتوحة
@@ -2686,7 +2695,7 @@ function miAddFreeItem(){
   miUpdateCart();
   document.getElementById('miCustomFreeLabel').value='';
   document.getElementById('miCustomFreePrice').value='';
-  toast(`✅ تمت الإضافة: ${label}`);
+  miAfterAdd(label);
 }
 
 // ===== تعديل الخانات الخاصة =====
@@ -2794,9 +2803,9 @@ document.addEventListener('click', e=>{
 });
 
 async function saveManualInvoice(){
-  if(Object.keys(miCart).length===0){ toast('❌ أضف منتجاً · Add items'); return; }
+  if(Object.keys(miCart).length===0){ alert('❌ لم تُحفظ الفاتورة: السلة فارغة — أضف منتجاً أولاً\nCart is empty — add an item first'); return; }
   const dtVal = document.getElementById('miDateTime').value;
-  if(!dtVal){ toast('❌ حدد التاريخ · Select date'); return; }
+  if(!dtVal){ alert('❌ لم تُحفظ الفاتورة: حدد التاريخ والوقت\nSelect date & time first'); return; }
   const table = document.getElementById('miTable').value.trim() || 'Counter';
   const dt = new Date(dtVal);
   const subtotal = miGetSubtotal();
@@ -2806,7 +2815,10 @@ async function saveManualInvoice(){
   const typeLabel = miOrderType==='take'?'Takeaway · تيك أواي':'Dine In · داخل المقهى';
   const items = Object.values(miCart).map(i=>({name:i.nameAr,nameEn:i.nameEn,qty:i.qty,price:i.price}));
   const discNote = disc>0?` | خصم · Disc: OMR ${disc.toFixed(3)}`:'';
-  const invNum = `MINV-${dt.getFullYear()}${String(dt.getMonth()+1).padStart(2,'0')}${String(dt.getDate()).padStart(2,'0')}-${String(dt.getHours()).padStart(2,'0')}${String(dt.getMinutes()).padStart(2,'0')}`;
+  // رقم الفاتورة يجب أن يكون فريداً (قاعدة البيانات ترفض التكرار) → ثواني + رمز عشوائي
+  const p2 = n => String(n).padStart(2,'0');
+  const rnd = Math.random().toString(36).slice(2,5).toUpperCase();
+  const invNum = `MINV-${dt.getFullYear()}${p2(dt.getMonth()+1)}${p2(dt.getDate())}-${p2(dt.getHours())}${p2(dt.getMinutes())}${p2(new Date().getSeconds())}-${rnd}`;
 
   try{
     const r = await fetch(`${SUPA}/rest/v1/invoices`,{
@@ -2827,14 +2839,30 @@ async function saveManualInvoice(){
       })
     });
     if(r.ok||r.status===201){
-      toast('✅ تم حفظ الفاتورة · Invoice Saved');
+      const isToday = dt.toDateString() === new Date().toDateString();
+      const dateLbl = `${p2(dt.getDate())}/${p2(dt.getMonth()+1)}/${dt.getFullYear()}`;
+      toast(isToday
+        ? '✅ تم حفظ الفاتورة · Invoice Saved'
+        : `✅ تم الحفظ بتاريخ ${dateLbl} — ستجدها في الفواتير عند اختيار هذا التاريخ`);
       miCart = {};
       miUpdateCart();
       document.getElementById('miTable').value='';
       document.getElementById('miDiscVal').value='';
+      // اجعل تبويب الفواتير يعرض تاريخ هذه الفاتورة حتى لا تختفي خلف فلتر "اليوم"
+      const invDateEl = document.getElementById('invDateFilter');
+      if(isToday){ invFilter = 'today'; if(invDateEl) invDateEl.value=''; }
+      else { invFilter = 'custom'; if(invDateEl) invDateEl.value = dtVal.slice(0,10); }
+      document.querySelectorAll('#panel-invoices .filter-btn').forEach((b,i)=>{
+        b.classList.toggle('active', (isToday && i===0));
+      });
       await loadAll();
-    } else { toast('❌ خطأ · Error'); }
-  }catch(e){ toast('❌ خطأ · Error'); console.error(e); }
+    } else {
+      let msg = '';
+      try{ msg = (await r.text()).slice(0,200); }catch(_){}
+      console.error('saveManualInvoice failed', r.status, msg);
+      alert(`❌ لم تُحفظ الفاتورة (رمز الخطأ ${r.status})\nNot saved — error ${r.status}\n${msg}`);
+    }
+  }catch(e){ alert('❌ لم تُحفظ الفاتورة\nNot saved: '+(e&&e.message?e.message:e)); console.error(e); }
 }
 
 /* ===== ATTENDANCE ===== */
@@ -3126,7 +3154,20 @@ function setPayFilter(pay){
     const el = document.getElementById(`payFilt-${p}`);
     if(el) el.classList.toggle('active', p===pay);
   });
-  renderInvoices(filterData(allInvoices,invFilter,'inv'));
+  renderInvoices(getInvFiltered());
+}
+
+// فلترة فواتير تبويب «الفواتير» — تاريخ محدد يُقرأ من حقل التاريخ الخاص بالتبويب
+function getInvFiltered(){
+  if(invFilter==='custom'){
+    const v = document.getElementById('invDateFilter')?.value;
+    if(v){
+      const sel = new Date(v+'T00:00:00').toDateString();
+      return allInvoices.filter(d=> new Date(d.created_at).toDateString()===sel);
+    }
+    return allInvoices;
+  }
+  return filterData(allInvoices,invFilter,'inv');
 }
 
 function setInvoiceFilter(f){
@@ -3134,7 +3175,8 @@ function setInvoiceFilter(f){
   document.querySelectorAll('#panel-invoices .filter-btn').forEach((b,i)=>{
     b.classList.toggle('active',['today','week','month','all'][i]===f);
   });
-  renderInvoices(filterData(allInvoices,f,'inv'));
+  if(f!=='custom'){ const el=document.getElementById('invDateFilter'); if(el) el.value=''; }
+  renderInvoices(getInvFiltered());
 }
 function setExpFilter(f){
   expFilter=f;
@@ -3718,7 +3760,7 @@ async function saveInvoiceEdit(){
     toast('✅ تم التعديل · Updated');
     closeInvModal();
     await loadAll();
-    renderInvoices(filterData(allInvoices,invFilter,'inv'));
+    renderInvoices(getInvFiltered());
   }catch(e){ toast('❌ خطأ · Error'); }
 }
 
@@ -3733,7 +3775,7 @@ async function deleteInvoice(){
     toast('🗑️ تم الحذف · Deleted');
     closeInvModal();
     await loadAll();
-    renderInvoices(filterData(allInvoices,invFilter,'inv'));
+    renderInvoices(getInvFiltered());
   }catch(e){ toast('❌ خطأ · Error'); }
 }
 
@@ -4221,10 +4263,12 @@ async function loadAll(){
     await loadFixed();
     await loadSuppliers();
     applyOverview();
+    // إعادة رسم الفواتير إن كان تبويبها مفتوحاً
+    if(document.getElementById('panel-invoices')?.classList.contains('active')) renderInvoices(getInvFiltered());
   }catch(e){console.error(e);}
 }
 
-function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2500);}
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(window.__toastT);window.__toastT=setTimeout(()=>t.classList.remove('show'),msg.length>40?4500:2500);}
 
 // Event delegation لكل أزرار الجداول
 document.addEventListener('click', e=>{
